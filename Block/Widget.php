@@ -39,7 +39,21 @@ class Widget extends Template implements IdentityInterface
         if (empty($attributes)) {
             return '';
         }
+        $config = json_encode(
+            [
+                'token' => $attributes['data-token'],
+                'backend' => $this->config->baseUrl(),
+                'pluginKey' => $attributes['data-plugin-key'],
+                'pluginRest' => $attributes['data-plugin-rest'],
+            ],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP,
+        );
         return $this->secureRenderer->renderTag(
+            'script',
+            ['data-no-optimize' => '1', 'data-cfasync' => 'false'],
+            'window.agent001Config = ' . $config . ';',
+            false,
+        ) . $this->secureRenderer->renderTag(
             'script',
             $attributes,
             '',
@@ -71,11 +85,13 @@ class Widget extends Template implements IdentityInterface
             return [];
         }
         return [
-            'src' => $this->config->baseUrl() . '/embed/loader.js',
+            'src' => $this->config->baseUrl() . '/embed/loader.js?token=' . rawurlencode((string) $setting['embed_token']),
             'data-token' => $setting['embed_token'],
             'data-plugin-key' => $setting['widget_key'],
             'data-plugin-rest' => $site . '/agent001/v1',
-            'async' => 'async',
+            'data-no-optimize' => '1',
+            'data-cfasync' => 'false',
+            'defer' => 'defer',
         ];
     }
 }
