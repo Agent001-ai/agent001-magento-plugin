@@ -7,8 +7,14 @@ namespace Agent001\Assistant\Model\Catalog;
 use Generator;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory;
 use Magento\Catalog\Model\Product;
+use Magento\Catalog\Pricing\Price\TierPriceInterface;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\Customer\Api\Data\GroupInterface;
 use Magento\Eav\Model\Entity\Attribute\AbstractAttribute;
+use Magento\Framework\DataObject;
+use Magento\Framework\Event\ManagerInterface;
+use Magento\Framework\Pricing\Amount\AmountInterface;
+use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -20,6 +26,10 @@ class Products
     private const MULTI_PRICE = ['bundle', 'grouped'];
 
     private const PAGE = 100;
+
+    private const QUANTITY_TYPES = ['simple', 'virtual', 'downloadable'];
+
+    private const DISCOUNT_LENGTH = 500;
 
     /**
      * @var int
@@ -34,6 +44,9 @@ class Products
      * @param Money $money
      * @param Text $text
      * @param LoggerInterface $logger
+     * @param ManagerInterface $events
+     * @param PriceCurrencyInterface $priceCurrency
+     * @param QuantityPrices $quantityPrices
      */
     public function __construct(
         private readonly CollectionFactory $factory,
@@ -43,6 +56,9 @@ class Products
         private readonly Money $money,
         private readonly Text $text,
         private readonly LoggerInterface $logger,
+        private readonly ManagerInterface $events,
+        private readonly PriceCurrencyInterface $priceCurrency,
+        private readonly QuantityPrices $quantityPrices,
     ) {
     }
 
@@ -181,7 +197,7 @@ class Products
                 'options' => ['Starting price; selection may change the total'],
             ];
         }
-        return $base + [
+        $data = $base + [
             'type' => 'product',
             'description' => $this->text->html(product: $product, code: 'description'),
             'short_description' => $this->text->html(product: $product, code: 'short_description'),
@@ -195,6 +211,7 @@ class Products
             'on_sale' => (float) $base['price'] < (float) $base['regular_price'],
             'variations' => $variations,
         ];
+        return $this->extend(event: 'agent001_product_data', data: $data, product: $product, scope: $scope);
     }
 
     /**
@@ -232,7 +249,12 @@ class Products
                 $variant['title'] = $base['title'] . ' - ' . implode(separator: ' / ', array: $values);
             }
             $variant['url'] = $base['url'] . '#' . http_build_query(data: $params);
-            $variations[] = $variant;
+            $variations[] = $this->extend(
+                event: 'agent001_variation_data',
+                data: $variant,
+                product: $child,
+                scope: $scope,
+            );
         }
         return $variations;
     }
@@ -245,6 +267,7 @@ class Products
      */
     private function variant(Product $product, array $scope): array
     {
+        $product->setCustomerGroupId(GroupInterface::NOT_LOGGED_IN_ID);
         $prices = $product->getPriceInfo();
         $finalPrice = $prices->getPrice('final_price');
         $price = in_array(needle: $product->getTypeId(), haystack: self::MULTI_PRICE, strict: true)
@@ -252,14 +275,16 @@ class Products
             : (float) $finalPrice->getAmount()->getValue();
         $regular = (float) $prices->getPrice('regular_price')->getAmount()->getValue();
         $quantity = null;
-        if (in_array(needle: $product->getTypeId(), haystack: ['simple', 'virtual', 'downloadable'], strict: true)) {
+        $discounts = [];
+        if (in_array(needle: $product->getTypeId(), haystack: self::QUANTITY_TYPES, strict: true)) {
             $quantity = $this->stock->quantity(
                 product: $product,
                 stockId: $scope['stock_id'],
                 websiteId: (int) $scope['store']->getWebsiteId(),
             );
+            $discounts = $this->discounts(product: $product, price: $price, scope: $scope);
         }
-        return [
+        $data = [
             'id' => (int) $product->getId(),
             'title' => (string) $product->getName(),
             'sku' => (string) $product->getSku(),
@@ -270,6 +295,68 @@ class Products
             'url' => (string) $product->getProductUrl(),
             'attributes' => [],
         ];
+        if (!empty($discounts)) {
+            $data['discounts'] = $discounts;
+        }
+        return $data;
+    }
+
+    /**
+     * Return quantity prices of a product as discount texts.
+     *
+     * @param Product $product
+     * @param float $price
+     * @param array{store:StoreInterface,stock_id:int,currency:string,categories:array,media:string} $scope
+     * @return list<string>
+     */
+    private function discounts(Product $product, float $price, array $scope): array
+    {
+        $tierPrice = $product->getPriceInfo()->getPrice('tier_price');
+        if (!$tierPrice instanceof TierPriceInterface) {
+            return [];
+        }
+        $tiers = [];
+        foreach ($tierPrice->getTierPriceList() as $tier) {
+            $amount = $tier['price'] ?? null;
+            $tiers[] = [
+                'qty' => (float) ($tier['price_qty'] ?? 0),
+                'price' => (float) ($amount instanceof AmountInterface ? $amount->getValue() : $amount),
+            ];
+        }
+        $label = __('Quantity prices') . ': ';
+        $text = $this->quantityPrices->text(
+            price: $price,
+            tiers: $tiers,
+            format: fn (float $amount): string => (string) $this->priceCurrency->format(
+                $amount,
+                false,
+                PriceCurrencyInterface::DEFAULT_PRECISION,
+                $scope['store'],
+                $scope['currency'],
+            ),
+            limit: self::DISCOUNT_LENGTH - mb_strlen(string: $label),
+        );
+        if (empty($text)) {
+            return [];
+        }
+        return [$label . $text];
+    }
+
+    /**
+     * Let observers change exported product data and keep the original when the result has no ID.
+     *
+     * @param string $event
+     * @param array<string,mixed> $data
+     * @param Product $product
+     * @param array{store:StoreInterface,stock_id:int,currency:string,categories:array,media:string} $scope
+     * @return array<string,mixed>
+     */
+    private function extend(string $event, array $data, Product $product, array $scope): array
+    {
+        $payload = new DataObject($data);
+        $this->events->dispatch($event, ['payload' => $payload, 'product' => $product, 'store' => $scope['store']]);
+        $result = $payload->getData();
+        return is_array(value: $result) && isset($result['id']) ? $result : $data;
     }
 
     /**

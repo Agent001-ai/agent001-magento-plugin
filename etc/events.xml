@@ -39,4 +39,15 @@
         <observer name="agent001_catalog_category_delete_commit_after"
                   instance="Agent001\Assistant\Observer\CatalogChanged"/>
     </event>
+    <event name="catalogrule_rule_save_commit_after">
+        <observer name="agent001_catalogrule_rule_save_commit_after"
+                  instance="Agent001\Assistant\Observer\CatalogChanged"/>
+    </event>
+    <event name="catalogrule_rule_delete_commit_after">
+        <observer name="agent001_catalogrule_rule_delete_commit_after"
+                  instance="Agent001\Assistant\Observer\CatalogChanged"/>
+    </event>
+    <event name="agent001_request_full_sync">
+        <observer name="agent001_request_full_sync" instance="Agent001\Assistant\Observer\CatalogChanged"/>
+    </event>
 </config>

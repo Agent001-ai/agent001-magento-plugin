@@ -8,5 +8,8 @@
         <job name="agent001_nightly" instance="Agent001\Assistant\Cron\Nightly" method="execute">
             <schedule>0 * * * *</schedule>
         </job>
+        <job name="agent001_promotions" instance="Agent001\Assistant\Cron\Promotions" method="execute">
+            <schedule>0 * * * *</schedule>
+        </job>
     </group>
 </config>

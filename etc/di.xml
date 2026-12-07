@@ -14,4 +14,13 @@
             <argument name="worker" xsi:type="object">Agent001\Assistant\Model\Sync\Worker\Proxy</argument>
         </arguments>
     </type>
+    <type name="Magento\CatalogRule\Model\Indexer\Rule\RuleProductIndexer">
+        <plugin name="agent001_catalog_rule_indexer" type="Agent001\Assistant\Plugin\CatalogRuleIndexer"/>
+    </type>
+    <type name="Magento\Catalog\Api\TierPriceStorageInterface">
+        <plugin name="agent001_tier_price_storage" type="Agent001\Assistant\Plugin\TierPriceStorage"/>
+    </type>
+    <type name="Magento\Catalog\Api\SpecialPriceStorageInterface">
+        <plugin name="agent001_special_price_storage" type="Agent001\Assistant\Plugin\SpecialPriceStorage"/>
+    </type>
 </config>

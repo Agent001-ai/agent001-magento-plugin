@@ -45,9 +45,27 @@ class ProductQueue
         try {
             $this->enqueue(productIds: $productIds, allWebsites: $allWebsites);
         } catch (Throwable $error) {
-            $this->logger->error('Agent001 could not queue changed products.', [
-                'exception_class' => $error::class, 'message' => $error->getMessage(),
-            ]);
+            $this->logger->error('Agent001 could not queue changed products.', ['exception' => $error]);
+        }
+    }
+
+    /**
+     * Queue products with changed prices identified by SKU.
+     *
+     * @param list<string> $skus
+     */
+    public function queueSkus(array $skus): void
+    {
+        $skus = array_values(array: array_unique(array: array_filter(array: $skus)));
+        if (empty($skus)) {
+            return;
+        }
+        try {
+            $ids = array_values(array: $this->resource->getProductsIdsBySkus($skus));
+            $ids = array_map(callback: 'intval', array: $ids);
+            $this->enqueue(productIds: $ids, allWebsites: false);
+        } catch (Throwable $error) {
+            $this->logger->error('Agent001 could not queue changed products.', ['exception' => $error]);
         }
     }
 
